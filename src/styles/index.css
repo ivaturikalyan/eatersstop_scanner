@@ -1,0 +1,57 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+    scroll-behavior: smooth;
+  }
+  body {
+    @apply bg-cream text-ink-900 antialiased;
+    font-feature-settings: "cv11", "ss01";
+    /* Respect iOS notch / home indicator for the mobile flow */
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+  ::selection {
+    @apply bg-brand-600 text-white;
+  }
+}
+
+@layer components {
+  /* Reusable shell for the mobile customer flow */
+  .flow-shell {
+    @apply relative mx-auto flex min-h-[100dvh] w-full max-w-md flex-col px-5 pb-10 pt-7;
+  }
+
+  /* Animated brand progress track */
+  .progress-track {
+    @apply h-2 w-full overflow-hidden rounded-full bg-ink-100;
+  }
+  .progress-fill {
+    @apply h-full rounded-full bg-brand-gradient bg-[length:200%_100%];
+    animation: progress-sweep 2s linear infinite;
+  }
+  @keyframes progress-sweep {
+    0% {
+      background-position: 0% 0;
+    }
+    100% {
+      background-position: -200% 0;
+    }
+  }
+
+  /* Subtle dotted texture used on celebratory surfaces */
+  .dot-grid {
+    background-image: radial-gradient(rgba(20, 20, 22, 0.08) 1px, transparent 1px);
+    background-size: 14px 14px;
+  }
+}
+
+/* Nicer focus ring everywhere */
+@layer utilities {
+  .focus-ring {
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 focus-visible:ring-offset-cream;
+  }
+}
