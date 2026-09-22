@@ -70,6 +70,9 @@ if ($uri === '/customers/diagnose-wa' && $method === 'GET') {
 if ($uri === '/admin/customers' && $method === 'GET') {
     require __DIR__ . '/admin/customers.php';
 }
+if ($uri === '/admin/export-csv' && $method === 'GET') {
+    require __DIR__ . '/admin/export-csv.php';
+}
 if ($uri === '/admin/redeem' && $method === 'POST') {
     require __DIR__ . '/admin/redeem.php';
 }
@@ -79,11 +82,20 @@ if ($uri === '/admin/birthdays' && $method === 'GET') {
 if ($uri === '/admin/top-referrals' && $method === 'GET') {
     require __DIR__ . '/admin/top-referrals.php';
 }
+if ($uri === '/admin/referral-reports' && $method === 'GET') {
+    require __DIR__ . '/admin/referral-reports.php';
+}
 if ($uri === '/admin/branch-waiters' && ($method === 'GET' || $method === 'POST')) {
     require __DIR__ . '/admin/branch-waiters.php';
 }
 if ($uri === '/admin/reward-settings' && ($method === 'GET' || $method === 'POST')) {
     require __DIR__ . '/admin/reward-settings.php';
+}
+if ($uri === '/admin/financial-year-setting' && ($method === 'GET' || $method === 'POST')) {
+    require __DIR__ . '/admin/financial-year-setting.php';
+}
+if ($uri === '/admin/stats' && $method === 'GET') {
+    require __DIR__ . '/admin/stats.php';
 }
 
 // ── Root / Welcome ──────────────────────────────────────────────────────────

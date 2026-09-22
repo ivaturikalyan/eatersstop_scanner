@@ -3,6 +3,11 @@
 $body = input();
 $phone = preg_replace('/\D/', '', $body['phone_number'] ?? '');
 
+// Normalize phone number: Remove country code (91) if present
+if (strlen($phone) > 10 && substr($phone, 0, 2) === '91') {
+    $phone = substr($phone, 2);
+}
+
 if (strlen($phone) < 10) {
     json_err('Enter a valid phone number (at least 10 digits).');
 }

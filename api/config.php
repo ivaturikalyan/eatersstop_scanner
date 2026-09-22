@@ -3,6 +3,18 @@
 // EatersStop Scan — PHP Config
 // ============================================================================
 
+// Fix for Apache stripping Authorization header
+if (!isset($_SERVER['HTTP_AUTHORIZATION'])) {
+    if (isset($_SERVER['REDIRECT_HTTP_AUTHORIZATION'])) {
+        $_SERVER['HTTP_AUTHORIZATION'] = $_SERVER['REDIRECT_HTTP_AUTHORIZATION'];
+    } elseif (function_exists('apache_request_headers')) {
+        $requestHeaders = apache_request_headers();
+        if (isset($requestHeaders['Authorization'])) {
+            $_SERVER['HTTP_AUTHORIZATION'] = $requestHeaders['Authorization'];
+        }
+    }
+}
+
 // Load secrets (WhatsApp API token, etc.) if present. This file is git-ignored
 // and uses putenv() to populate the environment before the defines below run.
 // On production you can instead use cPanel/hPanel environment variables and
@@ -13,9 +25,9 @@ if (is_file($secrets)) {
 }
 
 define('DB_HOST', 'localhost');
-define('DB_NAME', 'u923569146_eatersstop');
-define('DB_USER', 'u923569146_eatersstop');
-define('DB_PASS', 'Eatersstop@123');
+define('DB_NAME', 'eatersstop');
+define('DB_USER', 'root');
+define('DB_PASS', '9948318650');
 
 // ─────────────────────────────────────────────────────────────────────────────
 // WhatsApp Business Cloud API credentials (Meta Graph API)
@@ -54,6 +66,7 @@ $allowed = [
   'https://eatersstopdemo.netlify.app',
   'https://creativecodex.tech',
   'https://eatersstop.in',
+  'https://www.eatersstop.in',
   'http://localhost:5173',
   'http://localhost:3000',
 ];
@@ -147,8 +160,13 @@ function generate_token(): string {
 // Read JSON body
 function input(): array {
     $raw = file_get_contents('php://input');
-    return $raw ? json_decode($raw, true) : [];
+    if (!$raw) {
+        return [];
+    }
+    $decoded = json_decode($raw, true);
+    return is_array($decoded) ? $decoded : [];
 }
+
 
 function default_branch_waiter_config(): array {
     return [

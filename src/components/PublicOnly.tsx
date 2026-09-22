@@ -17,6 +17,9 @@ export default function PublicOnly({ children }: { children: ReactNode }) {
       } else {
         setOk(true);
       }
+    }).catch(() => {
+      // If auth check fails, show the login page
+      setOk(true);
     });
   }, [navigate]);
 

@@ -17,6 +17,9 @@ export default function AdminOnly({ children }: { children: ReactNode }) {
       } else {
         navigate("/admin/login", { replace: true });
       }
+    }).catch(() => {
+      // If auth check fails, redirect to login
+      navigate("/admin/login", { replace: true });
     });
   }, [navigate]);
 

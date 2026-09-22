@@ -3,6 +3,13 @@
 $body = input();
 $name = trim($body['name'] ?? '');
 $phone = preg_replace('/\D/', '', $body['phone_number'] ?? '');
+
+// Normalize phone number: Remove country code (91) if present
+// Convert 91XXXXXXXXXX to XXXXXXXXXX (keep 10 digits)
+if (strlen($phone) > 10 && substr($phone, 0, 2) === '91') {
+    $phone = substr($phone, 2);
+}
+
 $instagram = trim($body['instagram_id'] ?? '');
 $dobAnniversary = $body['dob_anniversary'] ?? null;
 $eventType = trim($body['event_type'] ?? '');

@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { LockKeyhole } from "lucide-react";
 import { Button } from "@/components/ui/Button";
@@ -9,7 +8,6 @@ import { Logo } from "@/components/Logo";
 import { login } from "@/lib/api";
 
 export default function AdminLogin() {
-  const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -17,14 +15,23 @@ export default function AdminLogin() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    console.log("=== FORM SUBMITTED ===");
+    console.log("Email:", email);
+    console.log("Password length:", password.length);
+    
     setError(null);
     setLoading(true);
     try {
-      await login(email, password);
-      navigate("/admin");
+      console.log("Attempting login...");
+      const result = await login(email, password);
+      console.log("Login successful:", result);
+      console.log("Token saved, redirecting to /admin");
+      // Use window.location to force a full page navigation
+      // This ensures the auth state is properly re-evaluated
+      window.location.href = "/admin";
     } catch (err: unknown) {
+      console.error("Login failed:", err);
       setError(err instanceof Error ? err.message : "Login failed.");
-    } finally {
       setLoading(false);
     }
   }
@@ -55,7 +62,7 @@ export default function AdminLogin() {
               label="Email"
               type="email"
               autoComplete="email"
-              placeholder="admin@eatersstop.com"
+              placeholder="Enter your admin email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               required

@@ -94,27 +94,40 @@ async function api<T = unknown>(
     headers["Authorization"] = `Bearer ${token}`;
   }
 
+  console.log("API: Making request to:", url);
+  console.log("API: Request options:", { method: options?.method, hasBody: !!options?.body });
+
   const res = await fetch(url, {
     headers,
     ...options,
-  }).catch(() => {
+  }).catch((fetchError) => {
+    console.error("API: Network error:", fetchError);
     throw new Error(
       "Network error — please check your connection and try again."
     );
   });
 
+  console.log("API: Response status:", res.status, res.statusText);
+
   const text = await res.text();
+  console.log("API: Response body:", text.substring(0, 200));
+  
   let json: Record<string, unknown>;
   try {
     json = JSON.parse(text);
-  } catch {
+  } catch (parseError) {
+    console.error("API: JSON parse error:", parseError);
     throw new Error(
       "Server returned an invalid response. Please try again later."
     );
   }
 
+  console.log("API: Parsed JSON:", json);
+
   if (!json.ok) {
-    throw new Error((json.error as string) || "API error");
+    const errorMsg = (json.error as string) || "API error";
+    console.error("API: Error from server:", errorMsg);
+    throw new Error(errorMsg);
   }
   return json.data as T;
 }
@@ -122,12 +135,25 @@ async function api<T = unknown>(
 // ── Auth ────────────────────────────────────────────────────────────────────
 
 export async function login(email: string, password: string) {
-  const data = await api<{ token: string; id: number; email: string }>(
-    "/auth/login",
-    { method: "POST", body: JSON.stringify({ email, password }) }
-  );
-  setToken(data.token);
-  return data;
+  console.log("API: Calling login with:", { email, passwordLength: password.length });
+  console.log("API: Sending to:", `${API_BASE}/auth/login`);
+  
+  try {
+    const data = await api<{ token: string; id: number; email: string }>(
+      "/auth/login",
+      { 
+        method: "POST", 
+        body: JSON.stringify({ email, password }) 
+      }
+    );
+    console.log("API: Login response received:", data);
+    setToken(data.token);
+    console.log("API: Token saved to localStorage");
+    return data;
+  } catch (error) {
+    console.error("API: Login error:", error);
+    throw error;
+  }
 }
 
 export async function logout() {
@@ -284,6 +310,22 @@ export async function listCustomers(
   return api<ListCustomersResponse>(`/admin/customers?${params}`);
 }
 
+export async function exportAllCustomers(
+  search?: string,
+  status?: string,
+  branch?: string,
+  month?: string,
+  year?: string
+) {
+  const params = new URLSearchParams();
+  if (search) params.set("search", search);
+  if (status) params.set("status", status);
+  if (branch) params.set("branch", branch);
+  if (month) params.set("month", month);
+  if (year) params.set("year", year);
+  return api<Customer[]>(`/admin/export-csv?${params}`);
+}
+
 export async function redeemCustomer(id: number, redemptionBillNumber: string) {
   return api("/admin/redeem", {
     method: "POST",
@@ -308,8 +350,42 @@ export async function getBirthdays() {
   return api<BirthdayResponse>("/admin/birthdays");
 }
 
-export async function getTopReferrals() {
-  return api<ReferralEntry[]>("/admin/top-referrals");
+export async function getTopReferrals(month?: string, year?: string) {
+  const params = new URLSearchParams();
+  if (month) params.set("month", month);
+  if (year) params.set("year", year);
+  // Add cache buster to prevent browser caching
+  params.set("_t", Date.now().toString());
+  const query = params.toString();
+  return api<ReferralEntry[]>(`/admin/top-referrals${query ? `?${query}` : ""}`);
+}
+
+export async function getReferralReports(branch?: string, waiter?: string, month?: string, year?: string, page?: number, perPage?: number) {
+  const params = new URLSearchParams();
+  if (branch) params.set("branch", branch);
+  if (waiter) params.set("waiter", waiter);
+  if (month) params.set("month", month);
+  if (year) params.set("year", year);
+  if (page) params.set("page", String(page));
+  if (perPage) params.set("per_page", String(perPage));
+  // Add cache buster
+  params.set("_t", Date.now().toString());
+  const query = params.toString();
+  return api<ListCustomersResponse>(`/admin/referral-reports${query ? `?${query}` : ""}`);
+}
+
+export async function exportReferralReports(branch?: string, waiter?: string, month?: string, year?: string) {
+  const params = new URLSearchParams();
+  if (branch) params.set("branch", branch);
+  if (waiter) params.set("waiter", waiter);
+  if (month) params.set("month", month);
+  if (year) params.set("year", year);
+  // No pagination - get all for export
+  params.set("per_page", "999999");
+  params.set("_t", Date.now().toString());
+  const query = params.toString();
+  const response = await api<ListCustomersResponse>(`/admin/referral-reports${query ? `?${query}` : ""}`);
+  return response.data; // Return just the data array
 }
 
 export async function getBranchWaiters() {
@@ -343,4 +419,16 @@ export async function saveAdminRewardSettings(settings: RewardSettings) {
     method: "POST",
     body: JSON.stringify(settings),
   });
+}
+
+export interface DashboardStats {
+  total_customers: number;
+  eligible_count: number;
+  redeemed_count: number;
+  loyalty_ready_count: number;
+  loyalty_stamps_required: number;
+}
+
+export async function getDashboardStats() {
+  return api<DashboardStats>("/admin/stats");
 }

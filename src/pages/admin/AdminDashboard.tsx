@@ -18,19 +18,24 @@ import {
   Mail,
   Lock,
   Percent,
+  Download,
 } from "lucide-react";
 import {
   listCustomers,
+  exportAllCustomers,
   redeemCustomer,
   logout,
   getBirthdays,
   getTopReferrals,
+  getReferralReports,
+  exportReferralReports,
   getBranchWaiters,
   saveBranchWaiters,
   getAdminProfile,
   updateAdminProfile,
   getAdminRewardSettings,
   saveAdminRewardSettings,
+  getDashboardStats,
   type Customer,
   type PaginationInfo,
   type BirthdayResponse,
@@ -38,6 +43,7 @@ import {
   type BranchWaiterOption,
   type AdminProfile,
   type RewardSettings,
+  type DashboardStats,
   getFinancialYearSetting,
   updateFinancialYearSetting,
 } from "@/lib/api";
@@ -49,7 +55,7 @@ import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/Input";
 
 type CustomerStatus = Customer["status"];
-type AdminSection = "dashboard" | "branch-settings" | "reward-settings" | "filters-data" | "profile-settings";
+type AdminSection = "dashboard" | "branch-settings" | "reward-settings" | "filters-data" | "referral-reports" | "profile-settings";
 
 const MONTHS = [
   { value: "", label: "All Months" },
@@ -113,9 +119,45 @@ export default function AdminDashboard() {
   const [financialYearStartMonth, setFinancialYearStartMonth] = useState<number>(4);
   const [financialYearSuccess, setFinancialYearSuccess] = useState<string | null>(null);
   const [savingFinancialYear, setSavingFinancialYear] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const [stats, setStats] = useState<DashboardStats | null>(null);
+  
+  // Referral Reports state - Initialize with current month/year
+  const currentDate = new Date();
+  const [referralReportData, setReferralReportData] = useState<Customer[]>([]);
+  const [referralReportPagination, setReferralReportPagination] = useState<PaginationInfo | null>(null);
+  const [referralReportPage, setReferralReportPage] = useState(1);
+  const [referralReportBranch, setReferralReportBranch] = useState<string>("");
+  const [referralReportWaiter, setReferralReportWaiter] = useState<string>("");
+  const [referralReportMonth, setReferralReportMonth] = useState<string>(String(currentDate.getMonth() + 1));
+  const [referralReportYear, setReferralReportYear] = useState<string>(String(currentDate.getFullYear()));
+  const [loadingReferralReport, setLoadingReferralReport] = useState(false);
+  const [downloadingReferralReport, setDownloadingReferralReport] = useState(false);
+  const [referralReportInitialLoaded, setReferralReportInitialLoaded] = useState(false);
+  
+  // Initialize referral filters to current month/year
+  const [referralMonthFilter, setReferralMonthFilter] = useState<string>(String(currentDate.getMonth() + 1));
+  const [referralYearFilter, setReferralYearFilter] = useState<string>(String(currentDate.getFullYear()));
+
+  // Helper function to format date in IST (database stores UTC)
+  const formatDateIST = (dateString: string) => {
+    // Database stores UTC, so parse it as UTC and convert to IST
+    const utcDate = new Date(dateString + ' UTC');
+    return utcDate.toLocaleString('en-IN', { 
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: true
+    });
+  };
 
   async function load() {
     setLoading(true);
+    setError(null); // Clear any previous errors
     try {
       const result = await listCustomers(
         search || undefined,
@@ -143,9 +185,28 @@ export default function AdminDashboard() {
     load();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  async function loadReferrals() {
+    try {
+      const data = await getTopReferrals(
+        referralMonthFilter || undefined,
+        referralYearFilter || undefined
+      );
+      setReferrals(data);
+    } catch (err) {
+      console.error('Failed to load referrals:', err);
+    }
+  }
+
   useEffect(() => {
-    getBirthdays().then(setBirthdays).catch(() => {});
-    getTopReferrals().then(setReferrals).catch(() => {});
+    getBirthdays()
+      .then((data) => {
+        console.log('Birthday API response:', data);
+        setBirthdays(data);
+      })
+      .catch((err) => {
+        console.error('Birthday API error:', err);
+      });
+    loadReferrals();
     getBranchWaiters().then(setBranchWaiters).catch(() => {});
     getAdminProfile()
       .then((profile) => {
@@ -155,7 +216,42 @@ export default function AdminDashboard() {
       .catch(() => {});
     getAdminRewardSettings().then(setRewardSettings).catch(() => {});
     getFinancialYearSetting().then((data) => setFinancialYearStartMonth(data.financial_year_start_month)).catch(() => {});
+    getDashboardStats()
+      .then((data) => {
+        console.log('Dashboard stats loaded:', data);
+        setStats(data);
+      })
+      .catch((err) => {
+        console.error('Dashboard stats error:', err);
+      });
   }, []);
+
+  useEffect(() => {
+    loadReferrals();
+  }, [referralMonthFilter, referralYearFilter]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Auto-load referral report data when switching to that section
+  useEffect(() => {
+    if (activeSection === "referral-reports" && !referralReportInitialLoaded) {
+      setReferralReportInitialLoaded(true);
+      loadReferralReport();
+    }
+  }, [activeSection]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Auto-reload when filters change (reset to page 1)
+  useEffect(() => {
+    if (referralReportInitialLoaded) {
+      setReferralReportPage(1);
+      loadReferralReport();
+    }
+  }, [referralReportBranch, referralReportWaiter, referralReportMonth, referralReportYear]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Auto-reload when page changes
+  useEffect(() => {
+    if (referralReportInitialLoaded && referralReportPage > 1) {
+      loadReferralReport();
+    }
+  }, [referralReportPage]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     setPage(1);
@@ -183,7 +279,15 @@ export default function AdminDashboard() {
       setBill("");
       await load();
       getBirthdays().then(setBirthdays).catch(() => {});
-      getTopReferrals().then(setReferrals).catch(() => {});
+      loadReferrals();
+      getDashboardStats()
+        .then((data) => {
+          console.log('Stats reloaded after redeem:', data);
+          setStats(data);
+        })
+        .catch((err) => {
+          console.error('Stats reload error:', err);
+        });
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to redeem.");
     } finally {
@@ -206,9 +310,191 @@ export default function AdminDashboard() {
     }
   }
 
-  const eligibleCount = rows.filter((r) => r.status === "eligible").length;
-  const usedCount = rows.filter((r) => r.status === "used").length;
-  const loyaltyReadyCount = rows.filter((r) => r.status === "used" && r.loyalty_reward_available).length;
+  async function handleDownloadCSV() {
+    setDownloading(true);
+    try {
+      // Fetch ALL customers with current filters (no pagination limit)
+      const allCustomers = await exportAllCustomers(
+        search || undefined,
+        statusFilter || undefined,
+        branchFilter || undefined,
+        monthFilter || undefined,
+        yearFilter || undefined
+      );
+
+      // Convert to CSV
+      const headers = [
+        "ID",
+        "Name",
+        "Phone",
+        "Instagram",
+        "Birthday/Anniversary",
+        "Event Type",
+        "Address",
+        "Referred By",
+        "Branch",
+        "Status",
+        "Initial Bill",
+        "Loyalty Stamps",
+        "Loyalty Rewards Redeemed",
+        "Created At",
+      ];
+
+      const csvRows = [
+        headers.join(","),
+        ...allCustomers.map((customer) =>
+          [
+            customer.id,
+            `"${customer.name || ""}"`,
+            customer.phone_number,
+            `"${customer.instagram_id || ""}"`,
+            customer.dob_anniversary || "",
+            `"${customer.event_type || ""}"`,
+            `"${(customer.address || "").replace(/"/g, '""')}"`,
+            `"${customer.referred_by || ""}"`,
+            `"${customer.branch || ""}"`,
+            customer.status,
+            customer.initial_bill_number || "",
+            customer.loyalty_stamps,
+            customer.loyalty_rewards_redeemed,
+            formatDateIST(customer.created_at),
+          ].join(",")
+        ),
+      ];
+
+      const csvContent = csvRows.join("\n");
+      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+      const link = document.createElement("a");
+      const url = URL.createObjectURL(blob);
+
+      // Generate filename with current filters
+      const filterParts = [];
+      if (search) filterParts.push(`search-${search.substring(0, 10)}`);
+      if (statusFilter) filterParts.push(`status-${statusFilter}`);
+      if (branchFilter) filterParts.push(`branch-${branchFilter.replace(/\s+/g, "-")}`);
+      if (monthFilter) filterParts.push(`month-${monthFilter}`);
+      if (yearFilter) filterParts.push(`year-${yearFilter}`);
+
+      const filename = `eatersstop-customers${filterParts.length > 0 ? `-${filterParts.join("-")}` : ""}-${new Date().toISOString().split("T")[0]}.csv`;
+
+      link.setAttribute("href", url);
+      link.setAttribute("download", filename);
+      link.style.visibility = "hidden";
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } catch (err: unknown) {
+      console.error("Download failed:", err);
+      setError(err instanceof Error ? err.message : "Failed to download CSV.");
+    } finally {
+      setDownloading(false);
+    }
+  }
+
+  async function loadReferralReport() {
+    setLoadingReferralReport(true);
+    try {
+      const result = await getReferralReports(
+        referralReportBranch || undefined,
+        referralReportWaiter || undefined,
+        referralReportMonth || undefined,
+        referralReportYear || undefined,
+        referralReportPage,
+        50
+      );
+      setReferralReportData(result.data);
+      setReferralReportPagination(result.pagination);
+    } catch (err) {
+      console.error('Failed to load referral report:', err);
+      setError(err instanceof Error ? err.message : "Failed to load referral report.");
+    } finally {
+      setLoadingReferralReport(false);
+    }
+  }
+
+  async function handleDownloadReferralReport() {
+    setDownloadingReferralReport(true);
+    try {
+      const data = await exportReferralReports(
+        referralReportBranch || undefined,
+        referralReportWaiter || undefined,
+        referralReportMonth || undefined,
+        referralReportYear || undefined
+      );
+
+      // Convert to CSV
+      const headers = [
+        "ID",
+        "Name",
+        "Phone",
+        "Instagram",
+        "Birthday/Anniversary",
+        "Event Type",
+        "Address",
+        "Referred By",
+        "Branch",
+        "Status",
+        "Initial Bill",
+        "Loyalty Stamps",
+        "Loyalty Rewards Redeemed",
+        "Created At",
+      ];
+
+      const csvRows = [
+        headers.join(","),
+        ...data.map((customer) =>
+          [
+            customer.id,
+            `"${customer.name || ""}"`,
+            customer.phone_number,
+            `"${customer.instagram_id || ""}"`,
+            customer.dob_anniversary || "",
+            `"${customer.event_type || ""}"`,
+            `"${(customer.address || "").replace(/"/g, '""')}"`,
+            `"${customer.referred_by || ""}"`,
+            `"${customer.branch || ""}"`,
+            customer.status,
+            customer.initial_bill_number || "",
+            customer.loyalty_stamps,
+            customer.loyalty_rewards_redeemed,
+            formatDateIST(customer.created_at),
+          ].join(",")
+        ),
+      ];
+
+      const csvContent = csvRows.join("\n");
+      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+      const link = document.createElement("a");
+      const url = URL.createObjectURL(blob);
+
+      // Generate filename with filters
+      const filterParts = [];
+      if (referralReportBranch) filterParts.push(`branch-${referralReportBranch.replace(/\s+/g, "-")}`);
+      if (referralReportWaiter) filterParts.push(`waiter-${referralReportWaiter.replace(/\s+/g, "-")}`);
+      if (referralReportMonth) filterParts.push(`month-${referralReportMonth}`);
+      if (referralReportYear) filterParts.push(`year-${referralReportYear}`);
+
+      const filename = `eatersstop-referrals${filterParts.length > 0 ? `-${filterParts.join("-")}` : ""}-${new Date().toISOString().split("T")[0]}.csv`;
+
+      link.setAttribute("href", url);
+      link.setAttribute("download", filename);
+      link.style.visibility = "hidden";
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } catch (err: unknown) {
+      console.error("Download failed:", err);
+      setError(err instanceof Error ? err.message : "Failed to download referral report.");
+    } finally {
+      setDownloadingReferralReport(false);
+    }
+  }
+
+  // Use stats from API instead of calculating from current page
+  const totalCustomers = stats?.total_customers ?? (pagination?.total ?? rows.length);
+  const eligibleCount = stats?.eligible_count ?? 0;
+  const usedCount = stats?.redeemed_count ?? 0;
+  const loyaltyReadyCount = stats?.loyalty_ready_count ?? 0;
   const sections: Array<{
     id: AdminSection;
     label: string;
@@ -238,6 +524,12 @@ export default function AdminDashboard() {
       label: "Filters & Data",
       description: "Search, filter, and manage customers",
       icon: <Search className="h-4 w-4" />,
+    },
+    {
+      id: "referral-reports",
+      label: "Referral Reports",
+      description: "Filter and download referrals by waiter and branch",
+      icon: <Users className="h-4 w-4" />,
     },
     {
       id: "profile-settings",
@@ -475,20 +767,20 @@ export default function AdminDashboard() {
                 <StatCard
                   icon={<Users className="h-5 w-5" />}
                   label="Total Customers"
-                  value={pagination?.total ?? rows.length}
+                  value={totalCustomers}
                   tone="ink"
                   delay={0}
                 />
                 <StatCard
                   icon={<TicketCheck className="h-5 w-5" />}
-                  label="Eligible (page)"
+                  label="Eligible"
                   value={eligibleCount}
                   tone="green"
                   delay={0.06}
                 />
                 <StatCard
                   icon={<Gift className="h-5 w-5" />}
-                  label="Redeemed (page)"
+                  label="Redeemed"
                   value={usedCount}
                   tone="red"
                   delay={0.12}
@@ -497,7 +789,7 @@ export default function AdminDashboard() {
                   icon={<TrendingUp className="h-5 w-5" />}
                   label="Loyalty Ready"
                   value={loyaltyReadyCount}
-                  sub={`${rewardSettings.loyalty_stamps_required}-visit rewards`}
+                  sub={`${stats?.loyalty_stamps_required ?? rewardSettings.loyalty_stamps_required}-visit rewards`}
                   tone="gold"
                   delay={0.18}
                 />
@@ -516,27 +808,33 @@ export default function AdminDashboard() {
                       No upcoming events in the next 30 days.
                     </p>
                   ) : (
-                    <div className="space-y-4">
+                    <div className="max-h-[500px] space-y-4 overflow-y-auto pr-2">
                       {birthdays?.today && birthdays.today.length > 0 && (
                         <div>
                           <p className="mb-2 text-xs font-bold uppercase tracking-wider text-gold-600">
                             Today
                           </p>
-                          <ul className="space-y-1.5">
+                          <div className="space-y-2">
                             {birthdays.today.map((c) => (
-                              <li key={c.id} className="flex items-center gap-2 text-sm">
-                                <span className={cn("inline-flex items-center justify-center rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider", c.event_type === "anniversary" ? "bg-brand-100 text-brand-700" : "bg-gold-100 text-gold-700")}>
-                                  {c.event_type === "anniversary" ? "Anniv" : "Bday"}
+                              <div key={c.id} className="flex items-start gap-2 rounded-lg bg-gold-50 p-2">
+                                <span className={cn("mt-0.5 inline-flex shrink-0 items-center justify-center rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider", c.event_type === "Anniversary" ? "bg-brand-100 text-brand-700" : "bg-gold-100 text-gold-700")}>
+                                  {c.event_type === "Anniversary" ? "Anniv" : "Bday"}
                                 </span>
-                                <span className="font-mono text-xs text-ink-400">#{c.id}</span>
-                                {c.name && <span className="font-semibold text-ink-800">{c.name}</span>}
-                                <span className="font-semibold text-ink-800">{c.phone_number}</span>
-                                {c.instagram_id && (
-                                  <span className="text-ink-400">@{c.instagram_id}</span>
-                                )}
-                              </li>
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-2">
+                                    <span className="font-mono text-xs text-ink-400">#{c.id}</span>
+                                    {c.name && <span className="truncate font-semibold text-ink-800">{c.name}</span>}
+                                  </div>
+                                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                                    <span className="text-ink-600">{c.phone_number}</span>
+                                    {c.instagram_id && (
+                                      <span className="text-ink-400">@{c.instagram_id}</span>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
                             ))}
-                          </ul>
+                          </div>
                         </div>
                       )}
                       {birthdays?.upcoming && birthdays.upcoming.length > 0 && (
@@ -544,24 +842,30 @@ export default function AdminDashboard() {
                           <p className="mb-2 text-xs font-bold uppercase tracking-wider text-sky-600">
                             Next 30 Days
                           </p>
-                          <ul className="space-y-1.5">
+                          <div className="space-y-2">
                             {birthdays.upcoming.map((c) => (
-                              <li key={c.id} className="flex items-center gap-2 text-sm">
-                                <span className={cn("inline-flex items-center justify-center rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider", c.event_type === "anniversary" ? "bg-brand-100 text-brand-700" : "bg-sky-100 text-sky-700")}>
-                                  {c.event_type === "anniversary" ? "Anniv" : "Bday"}
+                              <div key={c.id} className="flex items-start gap-2 rounded-lg bg-cream p-2">
+                                <span className={cn("mt-0.5 inline-flex shrink-0 items-center justify-center rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider", c.event_type === "Anniversary" ? "bg-brand-100 text-brand-700" : "bg-sky-100 text-sky-700")}>
+                                  {c.event_type === "Anniversary" ? "Anniv" : "Bday"}
                                 </span>
-                                <span className="font-mono text-xs text-ink-400">#{c.id}</span>
-                                {c.name && <span className="font-semibold text-ink-800">{c.name}</span>}
-                                <span className="font-semibold text-ink-800">{c.phone_number}</span>
-                                {c.instagram_id && (
-                                  <span className="text-ink-400">@{c.instagram_id}</span>
-                                )}
-                                <span className="ml-auto text-xs text-ink-400">
-                                  {c.dob_anniversary} ({(c as unknown as Record<string, number>)["days_until"]}d)
-                                </span>
-                              </li>
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-2">
+                                    <span className="font-mono text-xs text-ink-400">#{c.id}</span>
+                                    {c.name && <span className="truncate font-semibold text-ink-800">{c.name}</span>}
+                                  </div>
+                                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                                    <span className="text-ink-600">{c.phone_number}</span>
+                                    {c.instagram_id && (
+                                      <span className="text-ink-400">@{c.instagram_id}</span>
+                                    )}
+                                    <span className="ml-auto shrink-0 text-ink-400">
+                                      {c.dob_anniversary} ({(c as unknown as Record<string, number>)["days_until"]}d)
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
                             ))}
-                          </ul>
+                          </div>
                         </div>
                       )}
                     </div>
@@ -573,10 +877,45 @@ export default function AdminDashboard() {
                   icon={<TrendingUp className="h-4 w-4" />}
                   accent="brand"
                 >
+                  <div className="mb-3 space-y-2">
+                    <div className="flex gap-2">
+                      <select
+                        value={referralMonthFilter}
+                        onChange={(e) => setReferralMonthFilter(e.target.value)}
+                        className="flex-1 rounded-lg border border-ink-100 bg-white px-2 py-1.5 text-xs focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/15"
+                      >
+                        {MONTHS.map((m) => (
+                          <option key={m.value} value={m.value}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={referralYearFilter}
+                        onChange={(e) => setReferralYearFilter(e.target.value)}
+                        className="flex-1 rounded-lg border border-ink-100 bg-white px-2 py-1.5 text-xs focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/15"
+                      >
+                        <option value="">All Years</option>
+                        {YEARS.map((y) => (
+                          <option key={y} value={y}>
+                            {y}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={loadReferrals}
+                      className="w-full"
+                    >
+                      <RotateCw className="h-3.5 w-3.5" /> Load Referrals
+                    </Button>
+                  </div>
                   {referrals.length === 0 ? (
                     <p className="text-sm text-ink-400">No referrals yet.</p>
                   ) : (
-                    <ol className="space-y-2.5">
+                    <ol className="max-h-[400px] space-y-2.5 overflow-y-auto pr-2">
                       {referrals.map((r, i) => (
                         <li key={`${r.referred_by}-${r.branch}`} className="flex items-center gap-3 text-sm">
                           <span
@@ -944,6 +1283,9 @@ export default function AdminDashboard() {
                 <Button variant="secondary" size="sm" onClick={load} disabled={loading}>
                   <RotateCw className={cn("h-4 w-4", loading && "animate-spin")} /> Refresh
                 </Button>
+                <Button variant="secondary" size="sm" onClick={handleDownloadCSV} disabled={downloading}>
+                  <Download className="h-4 w-4" /> {downloading ? "Downloading..." : "Download CSV"}
+                </Button>
               </div>
 
               {pagination && (
@@ -1039,7 +1381,7 @@ export default function AdminDashboard() {
                     {
                       key: "created_at",
                       header: "Created",
-                      render: (r) => new Date(r.created_at).toLocaleString(),
+                      render: (r) => formatDateIST(r.created_at),
                     },
                     {
                       key: "_action",
@@ -1110,6 +1452,221 @@ export default function AdminDashboard() {
                   >
                     Next
                   </button>
+                </div>
+              )}
+            </>
+          )}
+
+          {activeSection === "referral-reports" && (
+            <>
+              <div className="rounded-3xl border border-ink-100 bg-white p-5 shadow-card">
+                <h2 className="mb-4 text-xl font-bold text-ink-900">Referral Report Filters</h2>
+                
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
+                  <div>
+                    <label className="mb-2 block text-sm font-medium text-ink-700">Branch</label>
+                    <select
+                      value={referralReportBranch}
+                      onChange={(e) => setReferralReportBranch(e.target.value)}
+                      className="w-full rounded-lg border border-ink-100 bg-white px-3 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/15"
+                    >
+                      <option value="">All Branches</option>
+                      {branchWaiters.map((branch) => (
+                        <option key={branch.name} value={branch.name}>
+                          {branch.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-2 block text-sm font-medium text-ink-700">Waiter</label>
+                    <select
+                      value={referralReportWaiter}
+                      onChange={(e) => setReferralReportWaiter(e.target.value)}
+                      className="w-full rounded-lg border border-ink-100 bg-white px-3 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/15"
+                    >
+                      <option value="">All Waiters</option>
+                      {referralReportBranch
+                        ? branchWaiters
+                            .find((b) => b.name === referralReportBranch)
+                            ?.waiters.map((waiter) => (
+                              <option key={waiter} value={waiter}>
+                                {waiter}
+                              </option>
+                            ))
+                        : branchWaiters.flatMap((b) =>
+                            b.waiters.map((waiter) => (
+                              <option key={`${b.name}-${waiter}`} value={waiter}>
+                                {waiter} ({b.name})
+                              </option>
+                            ))
+                          )}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-2 block text-sm font-medium text-ink-700">Month</label>
+                    <select
+                      value={referralReportMonth}
+                      onChange={(e) => setReferralReportMonth(e.target.value)}
+                      className="w-full rounded-lg border border-ink-100 bg-white px-3 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/15"
+                    >
+                      {MONTHS.map((m) => (
+                        <option key={m.value} value={m.value}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-2 block text-sm font-medium text-ink-700">Year</label>
+                    <select
+                      value={referralReportYear}
+                      onChange={(e) => setReferralReportYear(e.target.value)}
+                      className="w-full rounded-lg border border-ink-100 bg-white px-3 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/15"
+                    >
+                      <option value="">All Years</option>
+                      {YEARS.map((y) => (
+                        <option key={y} value={y}>
+                          {y}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="mt-4 flex items-center gap-3">
+                  {loadingReferralReport && (
+                    <div className="flex items-center gap-2 text-sm text-ink-600">
+                      <RotateCw className="h-4 w-4 animate-spin" />
+                      <span>Loading data...</span>
+                    </div>
+                  )}
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={handleDownloadReferralReport}
+                    disabled={downloadingReferralReport || loadingReferralReport}
+                  >
+                    {downloadingReferralReport ? (
+                      <><RotateCw className="h-4 w-4 animate-spin" /> Downloading...</>
+                    ) : (
+                      <><Download className="h-4 w-4" /> Download CSV</>
+                    )}
+                  </Button>
+                </div>
+              </div>
+
+              {referralReportData.length > 0 && referralReportPagination && (
+                <div className="rounded-3xl border border-ink-100 bg-white p-5 shadow-card">
+                  <div className="mb-4 flex items-center justify-between">
+                    <h2 className="text-xl font-bold text-ink-900">
+                      Results ({referralReportPagination.total} total referrals)
+                    </h2>
+                    <p className="text-sm text-ink-500">
+                      Page {referralReportPagination.page} of {referralReportPagination.total_pages}
+                    </p>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <Table
+                      columns={[
+                        {
+                          key: "id",
+                          header: "ID",
+                          render: (r) => <span className="font-mono text-xs">#{r.id}</span>,
+                        },
+                        {
+                          key: "name",
+                          header: "Name",
+                          render: (r) => r.name ?? "—",
+                        },
+                        { key: "phone_number", header: "Phone" },
+                        {
+                          key: "referred_by",
+                          header: "Referred By",
+                          render: (r) => r.referred_by ?? "—",
+                        },
+                        {
+                          key: "branch",
+                          header: "Branch",
+                          render: (r) => r.branch ?? "—",
+                        },
+                        {
+                          key: "status",
+                          header: "Status",
+                          render: (r) => (
+                            <span
+                              className={cn(
+                                "inline-block rounded-full px-2 py-0.5 text-xs font-bold uppercase",
+                                r.status === "eligible" && "bg-green-100 text-green-700",
+                                r.status === "used" && "bg-red-100 text-red-700",
+                                r.status === "otp_verified" && "bg-blue-100 text-blue-700",
+                                r.status === "followed" && "bg-purple-100 text-purple-700",
+                                r.status === "pending_otp" && "bg-gold-100 text-gold-700"
+                              )}
+                            >
+                              {r.status}
+                            </span>
+                          ),
+                        },
+                        {
+                          key: "created_at",
+                          header: "Created",
+                          render: (r) => formatDateIST(r.created_at),
+                        },
+                      ]}
+                      rows={referralReportData}
+                      rowKey={(r) => String(r.id)}
+                    />
+                  </div>
+
+                  {/* Pagination Controls */}
+                  {referralReportPagination.total_pages > 1 && (
+                    <div className="mt-4 flex items-center justify-center gap-2">
+                      <button
+                        onClick={() => setReferralReportPage((p) => Math.max(1, p - 1))}
+                        disabled={referralReportPage === 1}
+                        className="rounded-lg border border-ink-200 bg-white px-3 py-2 text-sm font-bold text-ink-700 hover:bg-cream disabled:opacity-40"
+                      >
+                        Prev
+                      </button>
+                      {Array.from({ length: Math.min(5, referralReportPagination.total_pages) }, (_, i) => {
+                        let pageNum;
+                        if (referralReportPagination.total_pages <= 5) {
+                          pageNum = i + 1;
+                        } else if (referralReportPage <= 3) {
+                          pageNum = i + 1;
+                        } else if (referralReportPage >= referralReportPagination.total_pages - 2) {
+                          pageNum = referralReportPagination.total_pages - 4 + i;
+                        } else {
+                          pageNum = referralReportPage - 2 + i;
+                        }
+                        return (
+                          <button
+                            key={pageNum}
+                            onClick={() => setReferralReportPage(pageNum)}
+                            className={cn(
+                              "rounded-lg px-3.5 py-2 text-sm font-bold transition",
+                              referralReportPage === pageNum
+                                ? "bg-brand-600 text-white shadow-brand-sm"
+                                : "border border-ink-200 bg-white text-ink-700 hover:bg-cream"
+                            )}
+                          >
+                            {pageNum}
+                          </button>
+                        );
+                      })}
+                      <button
+                        onClick={() => setReferralReportPage((p) => Math.min(referralReportPagination.total_pages, p + 1))}
+                        disabled={referralReportPage === referralReportPagination.total_pages}
+                        className="rounded-lg border border-ink-200 bg-white px-3 py-2 text-sm font-bold text-ink-700 hover:bg-cream disabled:opacity-40"
+                      >
+                        Next
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </>
@@ -1221,8 +1778,8 @@ export default function AdminDashboard() {
         </main>
       </div>
 
-      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-ink-100 bg-white/95 px-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] pt-2 shadow-[0_-12px_30px_rgba(15,23,42,0.08)] backdrop-blur lg:hidden">
-        <div className="mx-auto grid max-w-md grid-cols-5 gap-2">
+      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-ink-100 bg-white/95 px-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] pt-1.5 shadow-[0_-12px_30px_rgba(15,23,42,0.08)] backdrop-blur lg:hidden">
+        <div className="mx-auto grid grid-cols-6 gap-1">
           {sections.map((section) => {
             const selected = section.id === activeSection;
             return (
@@ -1232,13 +1789,13 @@ export default function AdminDashboard() {
                 onClick={() => setActiveSection(section.id)}
                 aria-label={section.label}
                 className={cn(
-                  "flex flex-col items-center justify-center gap-1 rounded-2xl px-2 py-2.5 text-center transition",
+                  "flex flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-2 text-center transition",
                   selected ? "text-brand-600" : "text-ink-400"
                 )}
               >
                 <span
                   className={cn(
-                    "flex h-11 w-11 items-center justify-center rounded-2xl transition",
+                    "flex h-9 w-9 items-center justify-center rounded-xl transition",
                     selected
                       ? "bg-brand-600 text-white shadow-brand-sm"
                       : "bg-cream text-ink-500"
@@ -1246,13 +1803,15 @@ export default function AdminDashboard() {
                 >
                   {section.icon}
                 </span>
-                <span className={cn("text-[11px] font-bold leading-none", selected && "text-ink-900")}>
+                <span className={cn("text-[9px] font-bold leading-tight", selected && "text-ink-900")}>
                   {section.label === "Branch & Waiter Settings"
                     ? "Branches"
-                    : section.label === "Reward Settings"
-                      ? "Rewards"
+                    : section.label === "System Settings"
+                      ? "System"
                     : section.label === "Filters & Data"
                       ? "Data"
+                      : section.label === "Referral Reports"
+                        ? "Referral"
                       : section.label === "Profile Settings"
                         ? "Profile"
                       : section.label}
